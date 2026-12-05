@@ -1,214 +1,114 @@
 
 const {
-    SlashCommandBuilder,
-    EmbedBuilder,
-    ActionRowBuilder,
-    ButtonBuilder,
-    ButtonStyle,
-    PermissionsBitField
+    Client,
+    GatewayIntentBits,
+    REST,
+    Routes
 } = require('discord.js');
 
-const polls = new Map();
+const express = require('express');
 
-const commands = [
-    new SlashCommandBuilder()
-        .setName('ankieta')
-        .setDescription('Utwórz nową ankietę')
-        .addStringOption(option =>
-            option.setName('pytanie')
-                .setDescription('Pytanie ankiety')
-                .setRequired(true)
-                .setMaxLength(200)
-        )
-        .addStringOption(option =>
-            option.setName('odpowiedz1')
-                .setDescription('Pierwsza odpowiedź')
-                .setRequired(true)
-                .setMaxLength(80)
-        )
-        .addStringOption(option =>
-            option.setName('odpowiedz2')
-                .setDescription('Druga odpowiedź')
-                .setRequired(true)
-                .setMaxLength(80)
-        )
-        .addStringOption(option =>
-            option.setName('odpowiedz3')
-                .setDescription('Trzecia odpowiedź (opcjonalna)')
-                .setRequired(false)
-                .setMaxLength(80)
-        )
-        .addStringOption(option =>
-            option.setName('odpowiedz4')
-                .setDescription('Czwarta odpowiedź (opcjonalna)')
-                .setRequired(false)
-                .setMaxLength(80)
-        ),
+const app = express();
+const PORT = process.env.PORT || 10000;
 
-    new SlashCommandBuilder()
-        .setName('ankieta-info')
-        .setDescription('Wyświetla instrukcję korzystania z ankiet')
-];
+app.get('/', (req, res) => {
+    res.send('BIOMESBLOCKMC BOT ONLINE');
+});
 
-async function handleInteraction(interaction) {
-    if (!interaction.isChatInputCommand()) return false;
+app.listen(PORT, () => {
+    console.log(`HTTP server running on port ${PORT}`);
+});
 
-    if (interaction.commandName === 'ankieta-info') {
-        const embed = new EmbedBuilder()
-            .setColor(0x9B59B6)
-            .setTitle('📊 System ankiet — BIOMESBLOCKMC')
-            .setDescription(
-                '**Jak stworzyć ankietę?**\n\n' +
-                'Użyj komendy `/ankieta` i uzupełnij wymagane argumenty.\n\n' +
-                '**Dostępne argumenty:**\n' +
-                '• `pytanie` – treść pytania\n' +
-                '• `odpowiedz1` – pierwsza odpowiedź\n' +
-                '• `odpowiedz2` – druga odpowiedź\n' +
-                '• `odpowiedz3` – trzecia odpowiedź (opcjonalna)\n' +
-                '• `odpowiedz4` – czwarta odpowiedź (opcjonalna)\n\n' +
-                '**Jak głosować?**\n' +
-                'Kliknij przycisk z wybraną odpowiedzią. ' +
-                'Możesz zmienić swój głos, klikając inny przycisk.\n\n' +
-                '**Informacje:**\n' +
-                '• Każdy użytkownik może mieć jeden głos.\n' +
-                '• Wyniki aktualizują się automatycznie.\n' +
-                '• Ankiety są tworzone na kanale, na którym użyto komendy.'
-            )
-            .setFooter({ text: 'BIOMESBLOCKMC • Ankiety' });
+// DISCORD BOT
+const client = new Client({
+    intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMembers,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.MessageContent,
+        GatewayIntentBits.GuildPresences
+    ]
+});
 
-        await interaction.reply({ embeds: [embed], ephemeral: true });
-        return true;
-    }
+// MODULES
+const ankiety = require('./ankiety');
+require('./weryfikacja')(client);
 
-    if (interaction.commandName === 'ankieta') {
-        if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageMessages)) {
-            await interaction.reply({
-                content: '❌ Nie masz uprawnień do tworzenia ankiet!',
-                ephemeral: true
-            });
-            return true;
-        }
+// REGISTER SLASH COMMANDS
+async function registerCommands() {
+    const rest = new REST({ version: '10' })
+        .setToken(process.env.DISCORD_KEY);
 
-        const question = interaction.options.getString('pytanie');
-        const answers = [
-            interaction.options.getString('odpowiedz1'),
-            interaction.options.getString('odpowiedz2'),
-            interaction.options.getString('odpowiedz3'),
-            interaction.options.getString('odpowiedz4')
-        ].filter(Boolean);
+    const applicationId = client.user.id;
 
-        const pollId = `${interaction.id}`;
-        const votes = new Map();
-
-        const embed = new EmbedBuilder()
-            .setColor(0x9B59B6)
-            .setTitle('📊 ' + question)
-            .setDescription(
-                answers.map((answer, i) =>
-                    `**${i + 1}. ${answer}**\nGłosy: 0`
-                ).join('\n\n')
-            )
-            .addFields({
-                name: '👤 Autor ankiety',
-                value: `<@${interaction.user.id}>`,
-                inline: true
-            })
-            .setFooter({ text: 'BIOMESBLOCKMC • Kliknij odpowiedź, aby zagłosować' })
-            .setTimestamp();
-
-        const rows = [];
-
-        for (let i = 0; i < answers.length; i += 4) {
-            const row = new ActionRowBuilder();
-
-            answers.slice(i, i + 4).forEach((answer, index) => {
-                const answerIndex = i + index;
-
-                row.addComponents(
-                    new ButtonBuilder()
-                        .setCustomId(`poll_${pollId}_${answerIndex}`)
-                        .setLabel(`${answerIndex + 1}`)
-                        .setStyle(ButtonStyle.Secondary)
-                );
-            });
-
-            rows.push(row);
-        }
-
-        const message = await interaction.reply({
-            embeds: [embed],
-            components: rows,
-            fetchReply: true
-        });
-
-        polls.set(pollId, {
-            messageId: message.id,
-            channelId: interaction.channelId,
-            question,
-            answers,
-            votes
-        });
-
-        return true;
-    }
-
-    return false;
-}
-
-async function handleButton(interaction) {
-    if (!interaction.isButton()) return false;
-
-    const match = interaction.customId.match(/^poll_(\d+)_(\d+)$/);
-    if (!match) return false;
-
-    const [, pollId, answerIndexString] = match;
-    const poll = polls.get(pollId);
-
-    if (!poll) {
-        await interaction.reply({
-            content: '❌ Ta ankieta nie jest już dostępna.',
-            ephemeral: true
-        });
-        return true;
-    }
-
-    const answerIndex = Number(answerIndexString);
-
-    if (!poll.answers[answerIndex]) {
-        await interaction.reply({
-            content: '❌ Nieprawidłowa odpowiedź.',
-            ephemeral: true
-        });
-        return true;
-    }
-
-    poll.votes.set(interaction.user.id, answerIndex);
-
-    const counts = poll.answers.map((_, i) =>
-        [...poll.votes.values()].filter(vote => vote === i).length
+    // Pobierz już zarejestrowane komendy
+    const existingCommands = await rest.get(
+        Routes.applicationCommands(applicationId)
     );
 
-    const embed = new EmbedBuilder()
-        .setColor(0x9B59B6)
-        .setTitle('📊 ' + poll.question)
-        .setDescription(
-            poll.answers.map((answer, i) =>
-                `**${i + 1}. ${answer}**\nGłosy: ${counts[i]}`
-            ).join('\n\n')
-        )
-        .addFields({
-            name: '👥 Łączna liczba głosów',
-            value: String(poll.votes.size),
-            inline: true
-        })
-        .setFooter({ text: 'BIOMESBLOCKMC • Kliknij odpowiedź, aby zmienić głos' });
+    // Dodaj lub zaktualizuj komendy ankiet
+    const commandsMap = new Map(
+        existingCommands.map(command => [command.name, command])
+    );
 
-    await interaction.update({ embeds: [embed] });
-    return true;
+    for (const command of ankiety.commands) {
+        const data = command.toJSON();
+        commandsMap.set(data.name, data);
+    }
+
+    await rest.put(
+        Routes.applicationCommands(applicationId),
+        {
+            body: [...commandsMap.values()]
+        }
+    );
+
+    console.log('Komendy slash zostały zarejestrowane!');
 }
 
-module.exports = {
-    commands,
-    handleInteraction,
-    handleButton
-};
+// READY
+client.once('ready', async () => {
+    console.log(`Bot zalogowany jako ${client.user.tag}`);
+    console.log('BIOMESBLOCKMC BOT ONLINE');
+
+    try {
+        await registerCommands();
+    } catch (error) {
+        console.error('Błąd rejestracji komend:', error);
+    }
+
+    console.log('System weryfikacji: ZAŁADOWANY');
+    console.log('System ankiet: ZAŁADOWANY');
+});
+
+// INTERACTIONS
+client.on('interactionCreate', async interaction => {
+    try {
+        if (interaction.isChatInputCommand()) {
+            const handled = await ankiety.handleInteraction(interaction);
+            if (handled) return;
+        }
+
+        if (interaction.isButton()) {
+            const handled = await ankiety.handleButton(interaction);
+            if (handled) return;
+        }
+    } catch (error) {
+        console.error('Błąd obsługi interakcji:', error);
+
+        if (!interaction.replied && !interaction.deferred) {
+            await interaction.reply({
+                content: '❌ Wystąpił błąd podczas wykonywania tej akcji.',
+                ephemeral: true
+            }).catch(() => {});
+        }
+    }
+});
+
+// LOGIN
+if (!process.env.DISCORD_KEY) {
+    console.error('Brak DISCORD_KEY w zmiennych środowiskowych!');
+    process.exit(1);
+}
+
+client.login(process.env.DISCORD_KEY);
