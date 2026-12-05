@@ -28,6 +28,7 @@ const client = new Client({
 // MODUŁY BOTA
 const moduly = [
     'weryfikacja.js',
+    'ankiety.js',
 ];
 
 console.log('--- Ładowanie modułów BIOMESBLOCKMC ---');
